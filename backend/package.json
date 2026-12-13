@@ -6,7 +6,11 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "node --watch server.js"
+    "dev": "node --watch server.js",
+    "seed": "node seed.js",
+    "db:up": "docker compose --env-file .env -f ../compose.yaml up -d --wait",
+    "db:down": "docker compose --env-file .env -f ../compose.yaml down",
+    "db:logs": "docker compose --env-file .env -f ../compose.yaml logs --tail 50 mongo"
   },
   "engines": {
     "node": ">=20.19.0"

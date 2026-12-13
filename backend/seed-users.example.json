@@ -1,0 +1,31 @@
+[
+  {
+    "fullName": "<Họ tên của bạn>",
+    "email": "<MSSV>@sis.hust.edu.vn",
+    "roles": [
+      "super-admin"
+    ]
+  },
+  {
+    "fullName": "<Họ tên thành viên nhóm>",
+    "email": "<Email thành viên nhóm>",
+    "roles": [
+      "user-manager"
+    ]
+  },
+  {
+    "fullName": "<Họ tên thành viên nhóm>",
+    "email": "<Email thành viên nhóm>",
+    "roles": [
+      "auditor"
+    ]
+  },
+  {
+    "fullName": "<Họ tên bạn ngồi cạnh>",
+    "email": "<Email bạn ngồi cạnh>",
+    "roles": [
+      "member",
+      "support-staff"
+    ]
+  }
+]
