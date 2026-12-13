@@ -389,7 +389,7 @@
     </div>
     <script type="text/babel">
       const { useState, useEffect, useCallback, useRef } = React;
-      const API_BASE = "http://localhost:3001/api/v1";
+      const API_BASE = "https://rbac-backend-ckmu.onrender.com/api/v1";
       const TOKEN_KEY = "rbac_token";
       const getToken = () => sessionStorage.getItem(TOKEN_KEY);
       const setToken = (token) =>
