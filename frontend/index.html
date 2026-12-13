@@ -280,6 +280,9 @@
       legend {
         font-weight: 600;
       }
+      .permission-group {
+        margin-bottom: 14px;
+      }
       .check {
         display: flex;
         align-items: start;
@@ -554,7 +557,9 @@
                 {current === "users" && (
                   <UsersPage me={me} notify={notify} reloadMe={loadMe} handleError={handleError} />
                 )}
-                {current === "roles" && <RolesPage handleError={handleError} />}
+                {current === "roles" && (
+                  <RolesPage me={me} notify={notify} reloadMe={loadMe} handleError={handleError} />
+                )}
                 {current === "me" && <MyProfile me={me} />}
               </>
             )}
@@ -1364,32 +1369,121 @@
         );
       }
 
-      function RolesPage({ handleError }) {
-        // Tải danh sách vai trò và số người đang sử dụng.
-        const [roles, setRoles] = useState([]),
-          [loading, setLoading] = useState(true);
+      function RolesPage({ me, notify, reloadMe, handleError }) {
+        // Tải vai trò và danh mục quyền độc lập, cập nhật lại sau mỗi thao tác.
+        const [roles, setRoles] = useState([]);
+        const [meta, setMeta] = useState({ page: 1, limit: 5, totalItems: 0, totalPages: 1 });
+        const [page, setPage] = useState(1);
+        const [limit, setLimit] = useState(5);
+        const [search, setSearch] = useState("");
+        const [loading, setLoading] = useState(true);
+        const [catalog, setCatalog] = useState([]);
+        const [catalogLoading, setCatalogLoading] = useState(false);
+        const [catalogError, setCatalogError] = useState("");
+        const [editing, setEditing] = useState(undefined);
+        const [busyId, setBusyId] = useState(null);
+        const requestId = useRef(0);
+        const canReadCatalog = can(me, "permissions:read");
+
         const fetchRoles = useCallback(async () => {
+          const id = ++requestId.current;
           setLoading(true);
+          const params = { page, limit, sort: "name" };
+          if (search.trim().length >= 2) params.q = search.trim();
           try {
-            setRoles(await loadAllRoles());
+            const { data } = await api.get("/roles", { params });
+            if (id !== requestId.current) return;
+            if (page > data.meta.totalPages) {
+              setPage(Math.max(1, data.meta.totalPages));
+              return;
+            }
+            setRoles(data.data);
+            setMeta(data.meta);
           } catch (err) {
+            if (id === requestId.current) await handleError(err);
+          } finally {
+            if (id === requestId.current) setLoading(false);
+          }
+        }, [page, limit, search, handleError]);
+
+        const fetchCatalog = useCallback(async () => {
+          if (!canReadCatalog) {
+            setCatalog([]);
+            return;
+          }
+          setCatalogLoading(true);
+          setCatalogError("");
+          try {
+            const { data } = await api.get("/permissions");
+            setCatalog(data.data);
+          } catch (err) {
+            setCatalogError(err.message);
             await handleError(err);
           } finally {
-            setLoading(false);
+            setCatalogLoading(false);
           }
-        }, [handleError]);
+        }, [canReadCatalog, handleError]);
+
         useEffect(() => {
           fetchRoles();
+          return () => {
+            requestId.current++;
+          };
         }, [fetchRoles]);
+        useEffect(() => {
+          fetchCatalog();
+        }, [fetchCatalog]);
+        const onSearch = useCallback((value) => {
+          setSearch(value);
+          setPage(1);
+        }, []);
+        const refresh = async () => {
+          await fetchRoles();
+          try {
+            await reloadMe();
+          } catch (err) {
+            await handleError(err);
+          }
+        };
+
+        const deleteRole = async (role) => {
+          if (busyId || !window.confirm('Bạn có chắc muốn xóa vai trò "' + role.name + '"?')) return;
+          setBusyId(role.id);
+          try {
+            await api.delete("/roles/" + role.id);
+            notify("success", "Đã xóa vai trò.");
+            await refresh();
+          } catch (err) {
+            await handleError(err);
+            if (err.status === 404) await fetchRoles();
+          } finally {
+            setBusyId(null);
+          }
+        };
+
         return (
           <section className="panel">
             <div className="section-heading">
               <h2>Vai trò</h2>
-              <button disabled={loading} onClick={fetchRoles}>
+              <button onClick={fetchRoles} disabled={loading}>
                 Tải lại
               </button>
             </div>
-            <div className="table-scroll">
+            <div className="toolbar">
+              <SearchBar onSearch={onSearch} />
+              {can(me, "roles:create") && (
+                <button className="primary" onClick={() => setEditing(null)}>
+                  + Thêm vai trò
+                </button>
+              )}
+            </div>
+            {catalogError && (
+              <p className="error" role="alert">
+                {catalogError} <button onClick={fetchCatalog}>Tải lại quyền</button>
+              </p>
+            )}
+            {search.trim().length === 1 && <p className="muted">Nhập ít nhất 2 ký tự để tìm kiếm.</p>}
+            <div className="table-scroll" aria-busy={loading}>
               <table>
                 <thead>
                   <tr>
@@ -1398,39 +1492,60 @@
                     <th>Quyền</th>
                     <th>Người dùng</th>
                     <th>Loại</th>
+                    <th>Thao tác</th>
                   </tr>
                 </thead>
                 <tbody>
                   {loading ? (
                     <tr>
-                      <td colSpan="5" className="empty">
+                      <td colSpan="6" className="empty" role="status">
                         Đang tải vai trò…
                       </td>
                     </tr>
+                  ) : roles.length === 0 ? (
+                    <tr>
+                      <td colSpan="6" className="empty">
+                        Không có dữ liệu
+                      </td>
+                    </tr>
                   ) : (
-                    roles.map((r) => (
-                      <tr key={r.id}>
-                        <td>{r.code}</td>
+                    roles.map((role) => (
+                      <tr key={role.id}>
+                        <td>{role.code}</td>
                         <td>
-                          {r.name}
-                          {r.description && <p className="muted">{r.description}</p>}
+                          {role.name}
+                          {role.description && <p className="muted">{role.description}</p>}
                         </td>
                         <td>
-                          {r.permissions.length ? (
-                            r.permissions.map((p) => (
-                              <span className="badge" key={p}>
-                                {p}
+                          {role.permissions.length ? (
+                            role.permissions.map((permission) => (
+                              <span className="badge" key={permission}>
+                                {permission}
                               </span>
                             ))
                           ) : (
                             <span className="muted">Không có quyền</span>
                           )}
                         </td>
-                        <td>{r.userCount}</td>
+                        <td>{role.userCount}</td>
                         <td>
-                          <span className={"badge " + (r.isSystem ? "system" : "")}>
-                            {r.isSystem ? "Hệ thống" : "Tùy chỉnh"}
+                          <span className={"badge " + (role.isSystem ? "system" : "")}>
+                            {role.isSystem ? "Hệ thống" : "Tùy chỉnh"}
                           </span>
+                        </td>
+                        <td>
+                          <div className="actions">
+                            {can(me, "roles:update") && (
+                              <button disabled={!!busyId} onClick={() => setEditing(role)}>
+                                Sửa
+                              </button>
+                            )}
+                            {can(me, "roles:delete") && !role.isSystem && (
+                              <button className="danger" disabled={!!busyId} onClick={() => deleteRole(role)}>
+                                {busyId === role.id ? "Đang xóa…" : "Xóa"}
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     ))
@@ -1438,7 +1553,211 @@
                 </tbody>
               </table>
             </div>
+            <Pagination
+              meta={meta}
+              limit={limit}
+              loading={loading}
+              onPageChange={setPage}
+              onLimitChange={(value) => {
+                setLimit(value);
+                setPage(1);
+              }}
+            />
+            {editing !== undefined && (
+              <RoleModal
+                role={editing}
+                me={me}
+                catalog={catalog}
+                catalogLoading={catalogLoading}
+                catalogError={catalogError}
+                onRetry={fetchCatalog}
+                notify={notify}
+                handleError={handleError}
+                onClose={() => setEditing(undefined)}
+                onRefresh={refresh}
+                onSaved={async () => {
+                  setEditing(undefined);
+                  await refresh();
+                }}
+              />
+            )}
           </section>
+        );
+      }
+
+      function RoleModal({
+        role,
+        me,
+        catalog,
+        catalogLoading,
+        catalogError,
+        onRetry,
+        notify,
+        handleError,
+        onClose,
+        onSaved,
+        onRefresh,
+      }) {
+        // Sửa thông tin trước, thay bộ quyền sau; lưu lại mốc nếu chỉ một phần thành công.
+        const isNew = !role;
+        const [savedRole, setSavedRole] = useState(role);
+        const [form, setForm] = useState({
+          code: role?.code || "",
+          name: role?.name || "",
+          description: role?.description || "",
+        });
+        const [permissions, setPermissions] = useState(role?.permissions || []);
+        const [errors, setErrors] = useState({});
+        const [saving, setSaving] = useState(false);
+        const groups = catalog.reduce((result, permission) => {
+          (result[permission.resource] ||= []).push(permission);
+          return result;
+        }, {});
+        const groupNames = { users: "Người dùng", roles: "Vai trò", permissions: "Danh mục quyền" };
+        const toggle = (code) =>
+          setPermissions(
+            permissions.includes(code)
+              ? permissions.filter((value) => value !== code)
+              : [...permissions, code],
+          );
+
+        const validate = () => {
+          const fields = {};
+          if (isNew && !/^[a-z][a-z0-9-]{2,49}$/.test(form.code.trim()))
+            fields.code = "Mã gồm 3–50 ký tự: chữ thường, số, dấu gạch nối; bắt đầu bằng chữ.";
+          if (form.name.trim().length < 2 || form.name.trim().length > 100)
+            fields.name = "Tên vai trò phải có từ 2 đến 100 ký tự.";
+          setErrors(fields);
+          return Object.keys(fields).length === 0;
+        };
+
+        const handleSubmit = async (event) => {
+          event.preventDefault();
+          if (saving || !validate()) return;
+          setSaving(true);
+          let metadataSaved = false;
+          const clean = { name: form.name.trim(), description: form.description.trim() || null };
+          try {
+            if (isNew) {
+              await api.post("/roles", { code: form.code.trim(), ...clean, permissions });
+            } else {
+              const changed = Object.fromEntries(
+                Object.entries(clean).filter(([key, value]) => value !== (savedRole[key] ?? null)),
+              );
+              if (Object.keys(changed).length) {
+                const { data } = await api.patch("/roles/" + role.id, changed);
+                setSavedRole(data);
+                metadataSaved = true;
+              }
+              const changedPermissions =
+                permissions.length !== savedRole.permissions.length ||
+                permissions.some((permission) => !savedRole.permissions.includes(permission));
+              if (!role.isSystem && changedPermissions)
+                await api.put("/roles/" + role.id + "/permissions", { permissions });
+            }
+            notify("success", isNew ? "Tạo vai trò thành công." : "Cập nhật vai trò thành công.");
+            await onSaved();
+          } catch (err) {
+            const fields = {};
+            (err.details || []).forEach((item) => {
+              if (item.field)
+                fields[item.field] = fields[item.field]
+                  ? fields[item.field] + " " + item.message
+                  : item.message;
+            });
+            if (err.code === "ROLE_CODE_EXISTS") fields.code = err.message;
+            setErrors(fields);
+            if (metadataSaved) {
+              notify("error", "Tên và mô tả đã được lưu, nhưng chưa cập nhật được quyền. " + err.message);
+              await onRefresh();
+            } else if (!Object.keys(fields).length) await handleError(err);
+            if (err.status === 404) await onSaved();
+          } finally {
+            setSaving(false);
+          }
+        };
+
+        const field = (name, label) => (
+          <div className="field">
+            <label htmlFor={"role-" + name}>{label}</label>
+            <input
+              id={"role-" + name}
+              value={form[name]}
+              disabled={saving}
+              autoComplete="off"
+              aria-invalid={!!errors[name]}
+              aria-describedby={errors[name] ? "role-error-" + name : undefined}
+              onChange={(e) => setForm({ ...form, [name]: e.target.value })}
+            />
+            {errors[name] && (
+              <p className="field-error" id={"role-error-" + name}>
+                {errors[name]}
+              </p>
+            )}
+          </div>
+        );
+
+        return (
+          <Modal title={isNew ? "Thêm vai trò" : "Sửa vai trò"} busy={saving} onClose={onClose}>
+            <form onSubmit={handleSubmit} noValidate>
+              {isNew ? field("code", "Mã vai trò *") : <p className="muted">Mã vai trò: {role.code}</p>}
+              {field("name", "Tên vai trò *")}
+              {field("description", "Mô tả")}
+              <h3>Bộ quyền</h3>
+              {role?.isSystem && <p className="muted">Vai trò hệ thống: chỉ được sửa tên và mô tả.</p>}
+              {!can(me, "permissions:read") ? (
+                <p className="muted">Bạn không có quyền xem danh mục quyền.</p>
+              ) : catalogLoading ? (
+                <p role="status">Đang tải danh mục quyền…</p>
+              ) : catalogError ? (
+                <p className="error">
+                  {catalogError}{" "}
+                  <button type="button" onClick={onRetry}>
+                    Tải lại quyền
+                  </button>
+                </p>
+              ) : (
+                Object.entries(groups).map(([resource, items]) => (
+                  <fieldset className="permission-group" key={resource}>
+                    <legend>{groupNames[resource] || resource}</legend>
+                    {items.map((permission) => {
+                      const missing = !me.permissions.includes(permission.code);
+                      return (
+                        <label className="check" key={permission.code}>
+                          <input
+                            type="checkbox"
+                            checked={permissions.includes(permission.code)}
+                            disabled={saving || role?.isSystem || missing}
+                            onChange={() => toggle(permission.code)}
+                          />
+                          <span>
+                            <b>{permission.code}</b>
+                            <small className="muted">
+                              {permission.description}
+                              {missing && " · Vượt quyền của bạn"}
+                            </small>
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </fieldset>
+                ))
+              )}
+              {errors.permissions && (
+                <p className="field-error" role="alert">
+                  {errors.permissions}
+                </p>
+              )}
+              <div className="modal-actions">
+                <button type="button" disabled={saving} onClick={onClose}>
+                  Hủy
+                </button>
+                <button className="primary" type="submit" disabled={saving || catalogLoading}>
+                  {saving ? "Đang lưu…" : "Lưu"}
+                </button>
+              </div>
+            </form>
+          </Modal>
         );
       }
 
