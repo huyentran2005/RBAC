@@ -2,7 +2,8 @@ const express = require("express");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const User = require("../models/User");
-const { fail, detail } = require("../utils/http");
+const { fail, detail, userView } = require("../utils/http");
+const { authenticate } = require("../middleware/auth");
 
 const router = express.Router();
 const ACCESS_TTL = Number(process.env.ACCESS_TOKEN_TTL || 3600);
@@ -33,6 +34,10 @@ router.post("/auth/tokens", async (req, res) => {
 
   res.set("Cache-Control", "no-store");
   res.json({ tokenType: "Bearer", accessToken, expiresIn: ACCESS_TTL });
+});
+
+router.get("/me", authenticate, (req, res) => {
+  res.json({ ...userView(req.user), permissions: [...req.permissions].sort() });
 });
 
 module.exports = router;

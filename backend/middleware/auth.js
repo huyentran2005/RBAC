@@ -1,5 +1,6 @@
 const jwt = require("jsonwebtoken");
 const User = require("../models/User");
+require("../models/Role");
 const { fail, isObjectId } = require("../utils/http");
 
 async function authenticate(req, res, next) {
@@ -20,13 +21,23 @@ async function authenticate(req, res, next) {
     return fail(res, 401, "INVALID_TOKEN", "Access token không hợp lệ.");
   }
 
-  const user = await User.findById(payload.sub);
+  const user = await User.findById(payload.sub).populate("roles");
   if (!user || user.status !== "active") {
     return fail(res, 401, "INVALID_TOKEN", "Phiên đăng nhập không còn hiệu lực.");
   }
 
   req.user = user;
+  req.permissions = new Set(user.roles.flatMap((r) => r.permissions));
   next();
 }
 
-module.exports = { authenticate };
+function requirePermission(...codes) {
+  // Chỉ cho đi tiếp khi có đủ các quyền yêu cầu.
+  return (req, res, next) => {
+    const missing = codes.filter((c) => !req.permissions.has(c));
+    if (missing.length) return fail(res, 403, "FORBIDDEN", `Bạn không có quyền thực hiện thao tác này (cần: ${missing.join(", ")}).`);
+    next();
+  };
+}
+
+module.exports = { authenticate, requirePermission };
