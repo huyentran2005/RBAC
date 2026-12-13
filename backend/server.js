@@ -26,6 +26,8 @@ app.get('/healthz', (req, res) => {
   });
 });
 
+app.use("/api/v1", require("./routes/auth"));
+
 // 404 cho endpoint không tồn tại
 app.use((req, res) => fail(res, 404, "ENDPOINT_NOT_FOUND", `Không có endpoint ${req.method} ${req.path}.`));
 
