@@ -3,7 +3,7 @@ const Role = require("../models/Role");
 const User = require("../models/User");
 const Permission = require("../models/Permission");
 const { authenticate, requirePermission } = require("../middleware/auth");
-const { missingPermissions } = require("../utils/rbac");
+const { missingPermissions, serializeRbacWrite } = require("../utils/rbac");
 const { fail, detail, notAllowedFields, isObjectId, parsePaging, parseSort,
   escapeRegex, pageMeta, roleView } = require("../utils/http");
 
@@ -71,7 +71,7 @@ router.get("/", requirePermission("roles:read"), async (req, res) => {
   res.json({ data: roles.map((r, i) => roleView(r, counts[i])), meta: pageMeta(page, limit, totalItems) });
 });
 
-router.post("/", requirePermission("roles:create"), async (req, res) => {
+router.post("/", serializeRbacWrite(authenticate, requirePermission("roles:create"), async (req, res) => {
   const body = req.body ?? {};
   const details = validateBody(body, ["code", "name", "description", "permissions"]);
   if (details.length) return fail(res, 400, "VALIDATION_ERROR", "Dữ liệu đầu vào không hợp lệ.", details);
@@ -89,13 +89,13 @@ router.post("/", requirePermission("roles:create"), async (req, res) => {
     permissions: [...new Set(permissions)],
   });
   res.status(201).location(`${req.baseUrl}/${role._id}`).json(roleView(role, 0));
-});
+}));
 
 router.get("/:roleId", requirePermission("roles:read"), loadRole, async (req, res) => {
   res.json(roleView(req.role, await countUsers(req.role._id)));
 });
 
-router.patch("/:roleId", requirePermission("roles:update"), loadRole, async (req, res) => {
+router.patch("/:roleId", serializeRbacWrite(authenticate, requirePermission("roles:update"), loadRole, async (req, res) => {
   const body = req.body ?? {};
   const details = validateBody(body, ["name", "description"]);
   if (details.length) return fail(res, 400, "VALIDATION_ERROR", "Dữ liệu đầu vào không hợp lệ.", details);
@@ -104,14 +104,14 @@ router.patch("/:roleId", requirePermission("roles:update"), loadRole, async (req
   }
   await req.role.save();
   res.json(roleView(req.role, await countUsers(req.role._id)));
-});
+}));
 
-router.delete("/:roleId", requirePermission("roles:delete"), loadRole, async (req, res) => {
+router.delete("/:roleId", serializeRbacWrite(authenticate, requirePermission("roles:delete"), loadRole, async (req, res) => {
   if (req.role.isSystem) return fail(res, 409, "SYSTEM_ROLE_PROTECTED", "Không thể xóa vai trò hệ thống.");
   if (await countUsers(req.role._id)) return fail(res, 409, "ROLE_IN_USE", "Vai trò đang được sử dụng.");
   await req.role.deleteOne();
   res.status(204).end();
-});
+}));
 
 router.get("/:roleId/permissions", requirePermission("roles:read"), loadRole, async (req, res) => {
   const permissions = await Permission.find({ code: { $in: req.role.permissions } }).sort({ resource: 1, code: 1 });
@@ -119,7 +119,7 @@ router.get("/:roleId/permissions", requirePermission("roles:read"), loadRole, as
   res.json({ data, meta: { totalItems: data.length } });
 });
 
-router.put("/:roleId/permissions", requirePermission("roles:update"), loadRole, async (req, res) => {
+router.put("/:roleId/permissions", serializeRbacWrite(authenticate, requirePermission("roles:update"), loadRole, async (req, res) => {
   const body = req.body ?? {};
   const details = validateBody(body, ["permissions"]);
   if (details.length) return fail(res, 400, "VALIDATION_ERROR", "Dữ liệu đầu vào không hợp lệ.", details);
@@ -139,6 +139,6 @@ router.put("/:roleId/permissions", requirePermission("roles:update"), loadRole, 
   req.role.permissions = permissions;
   await req.role.save();
   res.json(roleView(req.role, await countUsers(req.role._id)));
-});
+}));
 
 module.exports = router;

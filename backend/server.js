@@ -36,6 +36,7 @@ app.use((req, res) => fail(res, 404, "ENDPOINT_NOT_FOUND", `Không có endpoint 
 
 // Error handler chung
 app.use((err, req, res, next) => {
+  if (err.type === "entity.too.large") return fail(res, 413, "PAYLOAD_TOO_LARGE", "Body JSON không được vượt quá 100 KB.");
   if (err.type === "entity.parse.failed") return fail(res, 400, "MALFORMED_JSON", "Body không phải JSON hợp lệ.");
   if (err.name === "ValidationError") {
     const details = Object.values(err.errors).map((e) =>

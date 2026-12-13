@@ -3,7 +3,7 @@ const bcrypt = require("bcryptjs");
 const User = require("../models/User");
 const Role = require("../models/Role");
 const { authenticate, requirePermission } = require("../middleware/auth");
-const { missingPermissions, isLastSuperAdmin } = require("../utils/rbac");
+const { missingPermissions, isLastSuperAdmin, serializeRbacWrite } = require("../utils/rbac");
 const { fail, detail, notAllowedFields, isObjectId, parsePaging, parseSort,
   escapeRegex, pageMeta, userView, roleSummary } = require("../utils/http");
 
@@ -91,7 +91,7 @@ router.get("/", requirePermission("users:read"), async (req, res) => {
   res.json({ data: items.map(userView), meta: pageMeta(page, limit, totalItems) });
 });
 
-router.post("/", requirePermission("users:create"), async (req, res) => {
+router.post("/", serializeRbacWrite(authenticate, requirePermission("users:create"), async (req, res) => {
   const body = req.body ?? {};
   const details = validateBody(body, true);
   if (details.length) return fail(res, 400, "VALIDATION_ERROR", "Dữ liệu đầu vào không hợp lệ.", details);
@@ -120,13 +120,13 @@ router.post("/", requirePermission("users:create"), async (req, res) => {
   });
   await user.populate("roles");
   res.status(201).location(`${req.baseUrl}/${user._id}`).json(userView(user));
-});
+}));
 
 router.get("/:userId", requirePermission("users:read"), loadUser, (req, res) => {
   res.json(userView(req.target));
 });
 
-router.patch("/:userId", requirePermission("users:update"), loadUser, async (req, res) => {
+router.patch("/:userId", serializeRbacWrite(authenticate, requirePermission("users:update"), loadUser, async (req, res) => {
   const body = req.body ?? {};
   const details = validateBody(body, false);
   if (details.length) return fail(res, 400, "VALIDATION_ERROR", "Dữ liệu đầu vào không hợp lệ.", details);
@@ -146,9 +146,9 @@ router.patch("/:userId", requirePermission("users:update"), loadUser, async (req
   }
   await req.target.save();
   res.json(userView(req.target));
-});
+}));
 
-router.delete("/:userId", requirePermission("users:delete"), loadUser, async (req, res) => {
+router.delete("/:userId", serializeRbacWrite(authenticate, requirePermission("users:delete"), loadUser, async (req, res) => {
   if (String(req.target._id) === String(req.user._id)) {
     return fail(res, 403, "SELF_ACTION_FORBIDDEN", "Không thể tự xóa tài khoản.");
   }
@@ -156,21 +156,21 @@ router.delete("/:userId", requirePermission("users:delete"), loadUser, async (re
   req.target.status = "deleted";
   await req.target.save();
   res.status(204).end();
-});
+}));
 
 router.get("/:userId/roles", requirePermission("users:read"), loadUser, (req, res) => {
   const data = req.target.roles.map(roleSummary);
   res.json({ data, meta: { totalItems: data.length } });
 });
 
-router.put("/:userId/roles/:roleId", requirePermission("roles:assign"), loadUser, loadRole, async (req, res) => {
+router.put("/:userId/roles/:roleId", serializeRbacWrite(authenticate, requirePermission("roles:assign"), loadUser, loadRole, async (req, res) => {
   const missing = missingPermissions(req.role.permissions, req.permissions);
   if (missing.length) return fail(res, 403, "PRIVILEGE_ESCALATION", `Không thể gán role '${req.role.code}' vì bạn không có quyền: ${missing.join(", ")}.`);
   await User.updateOne({ _id: req.target._id }, { $addToSet: { roles: req.role._id } });
   res.status(204).end();
-});
+}));
 
-router.delete("/:userId/roles/:roleId", requirePermission("roles:assign"), loadUser, loadRole, async (req, res) => {
+router.delete("/:userId/roles/:roleId", serializeRbacWrite(authenticate, requirePermission("roles:assign"), loadUser, loadRole, async (req, res) => {
   if (String(req.target._id) === String(req.user._id)) {
     return fail(res, 403, "SELF_ACTION_FORBIDDEN", "Không thể tự gỡ vai trò.");
   }
@@ -181,6 +181,6 @@ router.delete("/:userId/roles/:roleId", requirePermission("roles:assign"), loadU
   }
   await User.updateOne({ _id: req.target._id }, { $pull: { roles: req.role._id } });
   res.status(204).end();
-});
+}));
 
 module.exports = router;

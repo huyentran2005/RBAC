@@ -1,6 +1,32 @@
 const Role = require("../models/Role");
 const User = require("../models/User");
 
+let pendingWrite = Promise.resolve();
+
+function serializeRbacWrite(...handlers) {
+  return async (req, res) => {
+    // Chạy lần lượt các thao tác ghi trong một tiến trình backend.
+    const previous = pendingWrite;
+    let release;
+    pendingWrite = new Promise((resolve) => { release = resolve; });
+    await previous;
+    try {
+      for (const handler of handlers) {
+        let proceed = false;
+        let error;
+        await handler(req, res, (err) => {
+          error = err;
+          proceed = true;
+        });
+        if (error) throw error;
+        if (!proceed) break;
+      }
+    } finally {
+      release();
+    }
+  };
+}
+
 const missingPermissions = (codes, myPermissions) => [...new Set(codes)].filter((c) => !myPermissions.has(c));
 
 async function isLastSuperAdmin(user) {
@@ -14,4 +40,4 @@ async function isLastSuperAdmin(user) {
   return others === 0;
 }
 
-module.exports = { missingPermissions, isLastSuperAdmin };
+module.exports = { missingPermissions, isLastSuperAdmin, serializeRbacWrite };
